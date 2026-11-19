@@ -16,6 +16,7 @@ from contracts.settings import (
     GenBoxPushSettings,
     ImageStorageSettings,
     InfiniteCanvasSettings,
+    ModelCatalogSettings,
     PublicInfiniteCanvasSettings,
     PublicThirdPartyAppsView,
     PublicThirdPartyAppsSettings,
@@ -81,6 +82,7 @@ _MANAGED_TOP_LEVEL_FIELDS = (
     "genbox_push",
     "backup",
     "third_party_apps",
+    "model_catalog",
 )
 
 _SENSITIVE_PATHS = (
@@ -302,6 +304,8 @@ _FIELD_SPECS: dict[str, dict[str, Any]] = {
     },
     "third_party_apps.infinite_canvas.enabled": _field_metadata(False),
     "third_party_apps.infinite_canvas.url": _field_metadata("https://canvas.best"),
+    "model_catalog.chat_models": _field_metadata([]),
+    "model_catalog.image_models": _field_metadata([]),
 }
 
 
@@ -635,6 +639,10 @@ class SettingsManagementService:
                         or str(DEFAULT_THIRD_PARTY_APPS["infinite_canvas"]["url"])
                     ),
                 ),
+            ),
+            model_catalog=ModelCatalogSettings(
+                chat_models=_string_list(_dict(effective.get("model_catalog")).get("chat_models")),
+                image_models=_string_list(_dict(effective.get("model_catalog")).get("image_models")),
             ),
         )
 

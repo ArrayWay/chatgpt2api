@@ -131,6 +131,10 @@ export interface Settings {
       url: string
     }
   }
+  model_catalog: {
+    chat_models: string[]
+    image_models: string[]
+  }
 }
 
 export interface SettingsFieldMetadata {

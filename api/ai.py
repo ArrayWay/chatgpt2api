@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.image_inputs import parse_image_edit_request, read_image_sources
 from api.support import require_identity, resolve_image_base_url
 from services.content_filter import check_request, request_shape, request_text
+from services.model_catalog_service import ModelNotAllowedError, model_catalog_service
 from services.editable_file_task_service import (
     EditableFileTaskCleanupError,
     EditableFileTaskInvalidIdError,
@@ -114,6 +115,24 @@ async def filter_or_log(call: LoggedCall, text: str) -> None:
         raise
 
 
+def ensure_model_available(kind: str, model: object) -> None:
+    """Reject requests naming a model disabled by the model catalog settings."""
+    try:
+        model_catalog_service.ensure_model_allowed(kind, str(model or "").strip())
+    except ModelNotAllowedError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": {
+                    "message": f"The model '{exc.model}' does not exist or is not available",
+                    "type": "invalid_request_error",
+                    "param": "model",
+                    "code": "model_not_found",
+                }
+            },
+        ) from exc
+
+
 def create_router() -> APIRouter:
     router = APIRouter()
 
@@ -141,6 +160,7 @@ def create_router() -> APIRouter:
             authorization: str | None = Header(default=None),
     ):
         identity = require_identity(authorization)
+        ensure_model_available("image", body.model)
         payload = body.model_dump(mode="python")
         payload["n"] = parse_image_count(body.n)
         for field in ("output_format", "frame_count", "frame_duration_ms"):
@@ -163,6 +183,7 @@ def create_router() -> APIRouter:
         payload, image_sources, mask_sources = await parse_image_edit_request(request)
         prompt = str(payload["prompt"])
         model = str(payload["model"])
+        ensure_model_available("image", model)
         validate_image_output_request(
             model,
             payload.get("output_format"),
@@ -188,6 +209,7 @@ def create_router() -> APIRouter:
                 payload.pop(key, None)
         payload["base_url"] = resolve_image_base_url(request)
         model = str(payload.get("model") or "auto")
+        ensure_model_available("chat", model)
         request_preview = request_text(payload.get("prompt"), payload.get("messages"))
         image_chat = is_image_chat_request(payload)
         call = LoggedCall(
@@ -209,6 +231,7 @@ def create_router() -> APIRouter:
         identity = require_identity(authorization)
         payload = body.model_dump(mode="python")
         model = str(payload.get("model") or "auto")
+        ensure_model_available("chat", model)
         request_preview = request_text(payload.get("input"), payload.get("instructions"))
         image_response = has_response_image_generation_tool(payload)
         call = LoggedCall(
@@ -234,6 +257,7 @@ def create_router() -> APIRouter:
         identity = require_identity(authorization or (f"Bearer {x_api_key}" if x_api_key else None))
         payload = body.model_dump(mode="python")
         model = str(payload.get("model") or "auto")
+        ensure_model_available("chat", model)
         request_preview = request_text(payload.get("system"), payload.get("messages"), payload.get("tools"))
         call = LoggedCall(identity, "/v1/messages", model, "Messages", request_text=request_preview)
         await filter_or_log(call, request_preview)

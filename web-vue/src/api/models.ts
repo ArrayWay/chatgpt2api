@@ -8,6 +8,8 @@ export interface ModelCatalogResponse {
   chat_models: string[]
   image_models: string[]
   all_models: string[]
+  available_chat_models?: string[]
+  available_image_models?: string[]
   defaults: {
     chat_model: string
     image_model: string

@@ -60,6 +60,7 @@ def _configured_image_models(settings: dict[str, Any]) -> list[str]:
     image_generation = _settings_dict(settings.get("image_generation"))
     catalog = _settings_dict(settings.get("model_catalog"))
     for source in (
+        catalog.get("image_models"),
         image_generation.get("model_options"),
         catalog.get("image_api_models"),
         image_generation.get("supported_models"),
@@ -99,6 +100,15 @@ def _unique(values: list[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
+class ModelNotAllowedError(ValueError):
+    """Raised when a request names a model disabled by the model catalog."""
+
+    def __init__(self, model: str, kind: str) -> None:
+        self.model = model
+        self.kind = kind
+        super().__init__(f"model '{model}' is not available")
+
+
 def _generated_at() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -116,7 +126,7 @@ def _revision(payload: dict[str, Any]) -> str:
 class ModelCatalogService:
     """Build the model facts shared by management and OpenAI-compatible APIs."""
 
-    def view(self) -> ModelCatalogView:
+    def _catalog_facts(self) -> dict[str, Any]:
         settings = config.get()
         configured_chat_models = _configured_chat_models(settings)
         configured_image_models = _configured_image_models(settings)
@@ -132,6 +142,43 @@ class ModelCatalogService:
             image_source = "accounts" if account_models else "fallback"
             image_models = _unique(account_models or list(FALLBACK_IMAGE_MODELS))
 
+        catalog_settings = _settings_dict(settings.get("model_catalog"))
+        explicit_chat = _normalize_list(catalog_settings.get("chat_models"))
+        explicit_image = _normalize_list(catalog_settings.get("image_models"))
+        if not explicit_image:
+            image_generation = _settings_dict(settings.get("image_generation"))
+            explicit_image = _normalize_list(image_generation.get("model_options"))
+
+        available_chat_models = _unique([
+            *explicit_chat,
+            *chat_models,
+            *FALLBACK_CHAT_MODELS,
+        ])
+        available_image_models = _unique([
+            *explicit_image,
+            *image_models,
+            *FALLBACK_IMAGE_MODELS,
+        ])
+
+        return {
+            "settings": settings,
+            "chat_models": chat_models,
+            "image_models": image_models,
+            "chat_source": chat_source,
+            "image_source": image_source,
+            "available_chat_models": available_chat_models,
+            "available_image_models": available_image_models,
+        }
+
+    def view(self) -> ModelCatalogView:
+        facts = self._catalog_facts()
+        chat_models = facts["chat_models"]
+        image_models = facts["image_models"]
+        chat_source = facts["chat_source"]
+        image_source = facts["image_source"]
+        available_chat_models = facts["available_chat_models"]
+        available_image_models = facts["available_image_models"]
+
         all_models = _unique([*chat_models, *image_models])
         high_resolution_models = [
             model
@@ -140,7 +187,7 @@ class ModelCatalogService:
         ]
         gif_models = [
             model
-            for model in _normalize_list(settings.get("gif_models"))
+            for model in _normalize_list(facts["settings"].get("gif_models"))
             if model in image_models
         ]
         defaults = {
@@ -148,7 +195,7 @@ class ModelCatalogService:
             "image_model": "gpt-image-2" if "gpt-image-2" in image_models else image_models[0],
         }
         capabilities = {
-            "image_upscale": bool(settings.get("image_upscale_enabled")),
+            "image_upscale": bool(facts["settings"].get("image_upscale_enabled")),
             "high_resolution_image_models": high_resolution_models,
             "gif_models": gif_models,
             "image_max_n": config.image_max_n,
@@ -168,6 +215,8 @@ class ModelCatalogService:
             chat_models=tuple(chat_models),
             image_models=tuple(image_models),
             all_models=tuple(all_models),
+            available_chat_models=tuple(available_chat_models),
+            available_image_models=tuple(available_image_models),
             defaults=ModelCatalogDefaults(**defaults),
             capabilities=ModelCatalogCapabilities(
                 image_upscale=capabilities["image_upscale"],
@@ -177,6 +226,28 @@ class ModelCatalogService:
             ),
             source=ModelCatalogSource(**source),
         )
+
+    def ensure_model_allowed(self, kind: str, model: str) -> None:
+        """Raise ModelNotAllowedError when the model is disabled in the catalog.
+
+        Enforcement only applies to the kind whose explicit ``model_catalog``
+        list has been saved (non-empty). With no explicit selection the catalog
+        follows auto-discovery and never blocks requests, so deploying this
+        feature changes nothing until an admin actually fixes a selection.
+        """
+        model_id = str(model or "").strip()
+        if not model_id:
+            return
+        facts = self._catalog_facts()
+        catalog_settings = _settings_dict(facts["settings"].get("model_catalog"))
+        explicit = _normalize_list(
+            catalog_settings.get("chat_models" if kind == "chat" else "image_models")
+        )
+        if not explicit:
+            return
+        allowed = facts["chat_models"] if kind == "chat" else facts["image_models"]
+        if model_id not in allowed:
+            raise ModelNotAllowedError(model_id, kind)
 
 
 model_catalog_service = ModelCatalogService()

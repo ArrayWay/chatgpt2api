@@ -37,6 +37,8 @@ class ModelCatalogView(_StrictModel):
     chat_models: tuple[str, ...]
     image_models: tuple[str, ...]
     all_models: tuple[str, ...]
+    available_chat_models: tuple[str, ...] = ()
+    available_image_models: tuple[str, ...] = ()
     defaults: ModelCatalogDefaults
     capabilities: ModelCatalogCapabilities
     source: ModelCatalogSource
@@ -69,4 +71,10 @@ class ModelCatalogView(_StrictModel):
             raise ValueError("high resolution models must be listed in image_models")
         if any(model not in image_models for model in self.capabilities.gif_models):
             raise ValueError("GIF models must be listed in image_models")
+        available_chat = set(self.available_chat_models)
+        if available_chat and any(model not in available_chat for model in self.chat_models):
+            raise ValueError("chat_models must be a subset of available_chat_models")
+        available_image = set(self.available_image_models)
+        if available_image and any(model not in available_image for model in self.image_models):
+            raise ValueError("image_models must be a subset of available_image_models")
         return self

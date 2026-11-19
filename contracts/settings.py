@@ -172,6 +172,11 @@ class PublicThirdPartyAppsView(_StrictModel):
     third_party_apps: PublicThirdPartyAppsSettings = Field(default_factory=PublicThirdPartyAppsSettings)
 
 
+class ModelCatalogSettings(_StrictModel):
+    chat_models: list[str] = Field(default_factory=list)
+    image_models: list[str] = Field(default_factory=list)
+
+
 class ProxyRuntimePatch(_StrictModel):
     enabled: bool = False
     resource_proxy_url: str = ""
@@ -211,6 +216,7 @@ class _SettingsEditableFields(_StrictModel):
     genbox_push: GenBoxPushPatch = Field(default_factory=GenBoxPushPatch)
     backup: BackupPatch = Field(default_factory=BackupPatch)
     third_party_apps: ThirdPartyAppsSettings = Field(default_factory=ThirdPartyAppsSettings)
+    model_catalog: ModelCatalogSettings = Field(default_factory=ModelCatalogSettings)
 
     @field_validator("log_levels")
     @classmethod
