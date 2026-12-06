@@ -1037,6 +1037,9 @@ const updateCheckingMessage = '正在检查云端版本...'
 const updateTaskPollIntervalMs = 1000
 let updateTaskPollTimer: number | null = null
 let updateReloadScheduled = false
+// 只有本次页面会话真正观察到更新任务处于运行中，才允许在任务结束后自动重载。
+// 否则历史遗留的 succeeded 任务（例如手工部署后版本号已前进）会让页面反复刷新。
+let updateTaskWatchedRunning = false
 const routeViewLoaders: Record<string, () => Promise<unknown>> = {
   '/': () => import('@/views/Dashboard.vue'),
   '/accounts': () => import('@/views/Accounts.vue'),
@@ -1287,6 +1290,7 @@ async function startUpdate() {
 
   try {
     const task = await versionApi.startUpdate()
+    updateTaskWatchedRunning = true
     setStringPreference(preferenceKeys.updateActiveTaskId, task.task_id)
     applyUpdateTask(task, true)
     if (task.busy) scheduleUpdateTaskPoll()
@@ -1304,6 +1308,7 @@ async function pollUpdateTask() {
     const shouldOpen = task.busy || Boolean(task.task_id && task.task_id === activeTaskId)
     applyUpdateTask(task, shouldOpen)
     if (task.busy) {
+      updateTaskWatchedRunning = true
       scheduleUpdateTaskPoll()
       return
     }
@@ -1311,7 +1316,8 @@ async function pollUpdateTask() {
     await checkForUpdates(false)
     const targetTag = normalizeVersionTag(task.latest_tag)
     if (
-      !updateReloadScheduled
+      updateTaskWatchedRunning
+      && !updateReloadScheduled
       && task.state === 'succeeded'
       && targetTag
       && normalizeVersionTag(localVersion) !== targetTag
