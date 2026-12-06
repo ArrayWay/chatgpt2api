@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import os
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
@@ -28,6 +32,29 @@ from services.protocol import (
 )
 from services.protocol.conversation import validate_image_output_request
 from utils.helper import has_response_image_generation_tool, is_image_chat_request, parse_image_count
+
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    try:
+        return max(minimum, int(str(os.getenv(name, "") or default).strip()))
+    except (TypeError, ValueError):
+        return max(minimum, default)
+
+
+# 全局生图并发闸门：同时最多 N 个生图请求，超出的排队等待。
+# 通过环境变量 CHATGPT2API_IMAGE_GATE 调整，默认 30。
+IMAGE_GATE_CONCURRENCY = _env_int("CHATGPT2API_IMAGE_GATE", 30)
+_IMAGE_GATE = asyncio.Semaphore(IMAGE_GATE_CONCURRENCY)
+
+
+@asynccontextmanager
+async def image_gate():
+    """生图入口并发闸门。排队时只占协程，不占线程池。"""
+    await _IMAGE_GATE.acquire()
+    try:
+        yield
+    finally:
+        _IMAGE_GATE.release()
 
 
 class ImageGenerationRequest(BaseModel):
@@ -172,7 +199,8 @@ def create_router() -> APIRouter:
         attach_trace_headers(call, request)
         call.attach_trace_metadata(payload)
         await filter_or_log(call, body.prompt)
-        return await call.run(openai_v1_image_generations.handle, payload)
+        async with image_gate():
+            return await call.run(openai_v1_image_generations.handle, payload)
 
     @router.post("/v1/images/edits")
     async def edit_images(
@@ -198,7 +226,8 @@ def create_router() -> APIRouter:
         if mask_sources:
             payload["mask"] = await read_image_sources(mask_sources)
         payload["base_url"] = resolve_image_base_url(request)
-        return await call.run(openai_v1_image_edit.handle, payload)
+        async with image_gate():
+            return await call.run(openai_v1_image_edit.handle, payload)
 
     @router.post("/v1/chat/completions")
     async def create_chat_completion(body: ChatCompletionRequest, request: Request, authorization: str | None = Header(default=None)):
@@ -224,6 +253,9 @@ def create_router() -> APIRouter:
         attach_trace_headers(call, request)
         call.attach_trace_metadata(payload)
         await filter_or_log(call, request_preview)
+        if image_chat:
+            async with image_gate():
+                return await call.run(openai_v1_chat_complete.handle, payload)
         return await call.run(openai_v1_chat_complete.handle, payload)
 
     @router.post("/v1/responses")
@@ -245,6 +277,9 @@ def create_router() -> APIRouter:
         )
         call.attach_trace_metadata(payload)
         await filter_or_log(call, request_preview)
+        if image_response:
+            async with image_gate():
+                return await call.run(openai_v1_response.handle, payload)
         return await call.run(openai_v1_response.handle, payload)
 
     @router.post("/v1/messages")
